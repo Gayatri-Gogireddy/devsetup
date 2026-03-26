@@ -1,0 +1,75 @@
+version: '3.9'
+
+services:
+  # ── MongoDB ───────────────────────────────────────────────────────────────
+  mongo:
+    image: mongo:7-jammy
+    container_name: devsetup-mongo
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: admin
+      MONGO_INITDB_ROOT_PASSWORD: changeme
+      MONGO_INITDB_DATABASE:      devsetup
+    volumes:
+      - mongo_data:/data/db
+      - ./mongo-init.js:/docker-entrypoint-initdb.d/init.js:ro
+    ports:
+      - "27017:27017"
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ── Mongo Express (DB UI — dev only) ──────────────────────────────────────
+  mongo-express:
+    image: mongo-express:1.0.2
+    container_name: devsetup-mongo-express
+    restart: unless-stopped
+    depends_on:
+      mongo:
+        condition: service_healthy
+    environment:
+      ME_CONFIG_MONGODB_ADMINUSERNAME: admin
+      ME_CONFIG_MONGODB_ADMINPASSWORD: changeme
+      ME_CONFIG_MONGODB_URL:           mongodb://admin:changeme@mongo:27017/
+      ME_CONFIG_BASICAUTH:             false
+    ports:
+      - "8081:8081"
+    profiles:
+      - dev   # only started with: docker compose --profile dev up
+
+  # ── API Backend ───────────────────────────────────────────────────────────
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: production
+    container_name: devsetup-api
+    restart: unless-stopped
+    depends_on:
+      mongo:
+        condition: service_healthy
+    environment:
+      NODE_ENV:          production
+      PORT:              8080
+      MONGODB_URI:       mongodb://admin:changeme@mongo:27017/devsetup?authSource=admin
+      JWT_SECRET:        ${JWT_SECRET:-super_secret_change_this_in_production}
+      JWT_EXPIRES_IN:    ${JWT_EXPIRES_IN:-7d}
+      CORS_ORIGINS:      ${CORS_ORIGINS:-http://localhost:3000}
+      LOG_LEVEL:         ${LOG_LEVEL:-info}
+      RATE_LIMIT_MAX:    ${RATE_LIMIT_MAX:-100}
+    volumes:
+      - api_logs:/app/logs
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8080/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+volumes:
+  mongo_data:
+  api_logs:
